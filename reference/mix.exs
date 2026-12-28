@@ -20,7 +20,7 @@ defmodule MDExPureReference.MixProject do
   defp deps do
     [
       {:mdex_pure, path: ".."},
-      {:mdex_native, "== 0.3.8"},
+      {:mdex_native, "== 0.5.1"},
       {:lumis, "~> 0.10"},
       {:makeup, "~> 1.2"},
       {:makeup_elixir, "~> 1.0", only: :test},
