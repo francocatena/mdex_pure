@@ -18,7 +18,7 @@ defmodule MDExPureFuzz.MixProject do
   defp deps do
     [
       {:mdex_pure, path: ".."},
-      {:mdex_native, "== 0.3.8"},
+      {:mdex_native, "== 0.5.1"},
       {:ex_fuzz, "~> 0.2"}
     ]
   end

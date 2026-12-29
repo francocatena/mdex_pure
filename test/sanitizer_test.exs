@@ -21,7 +21,12 @@ defmodule MDExPure.SanitizerTest do
     style_deny_relative: css_urls
   }
 
-  @url_parse_examples %{"docs/extensions/superscript-subscript.md" => [26], "docs/options/escaped-char-spans.md" => [13]}
+  @url_parse_examples %{
+    "docs/extensions/inline-footnotes.md" => [29],
+    "docs/extensions/spoiler.md" => [26],
+    "docs/extensions/superscript-subscript.md" => [26],
+    "docs/options/escaped-char-spans.md" => [13]
+  }
 
   for {set, sanitize} <- SanitizerCases.option_sets() do
     test "the HTML of ammonia's tests is cleaned to ammonia's bytes under the option set #{set}, but for the known differences" do
@@ -61,6 +66,12 @@ defmodule MDExPure.SanitizerTest do
     sanitize = SanitizerCases.clean(strip_comments: false)
     assert Reference.sanitized("a<?php x ?>b<!-- c -->", sanitize) == "a<!--?php x ?-->b<!-- c -->"
     assert SanitizerCases.sanitize("a<?php x ?>b<!-- c -->", sanitize) == "ab<!-- c -->"
+  end
+
+  test "a formatting end tag does not close an open search element, where ammonia closes it" do
+    sanitize = SanitizerCases.clean(add_tags: ["search"])
+    assert Reference.sanitized("<i><search></i>x", sanitize) == "<i><search></search></i>x"
+    assert SanitizerCases.sanitize("<i><search></i>x", sanitize) == "<i></i><search><i></i>x</search>"
   end
 
   test "twelve formatting elements that a paragraph closed are opened again around the next text, as in ammonia" do

@@ -2,7 +2,7 @@ defmodule MDExPure.MixProject do
   use Mix.Project
 
   @source_url "https://github.com/leandrocp/mdex_pure"
-  @version "0.1.3"
+  @version "0.1.4"
 
   def project do
     [
@@ -43,7 +43,7 @@ defmodule MDExPure.MixProject do
     if path = System.get_env("MDEX_CORE_PATH") do
       {:mdex_core, path: path}
     else
-      {:mdex_core, "~> 0.2"}
+      {:mdex_core, "~> 0.3.0"}
     end
   end
 

@@ -93,6 +93,7 @@ defmodule MDExPure.ScalingTest do
     :math_code_openers,
     :math_code_spans_without_closing_dollar,
     :math_blocks,
+    :math_latex_blocks,
     :math_block_lines,
     :math_block_fences_in_items,
     :grid_table_rows,
@@ -109,6 +110,7 @@ defmodule MDExPure.ScalingTest do
     :grid_table_without_bottom,
     :grid_tables_without_bottom,
     :grid_table_wide_characters,
+    :grid_table_zero_width_border,
     :wikilinks,
     :wikilink_embeds,
     :wikilink_openers,
@@ -184,6 +186,7 @@ defmodule MDExPure.ScalingTest do
     :url_rewriter_long_url,
     :heex_open_braces,
     :heex_unclosed_expressions,
+    :heex_unclosed_expressions_in_strings,
     :heex_unclosed_directives,
     :heex_unclosed_comments,
     :heex_tag_openers,
@@ -306,7 +309,10 @@ defmodule MDExPure.ScalingTest do
 
   @math_inputs Enum.filter(@inputs, &String.starts_with?(Atom.to_string(&1), "math_"))
   defp options(input) when input in @math_inputs,
-    do: [extension: [math_dollars: true, math_dollars_block: true, math_latex: true, math_code: true], render: [sourcepos: true]]
+    do: [
+      extension: [math_dollars: true, math_dollars_block: true, math_latex: true, math_latex_block: true, math_code: true],
+      render: [sourcepos: true]
+    ]
 
   @grid_table_inputs Enum.filter(@inputs, &String.starts_with?(Atom.to_string(&1), "grid_table"))
   defp options(input) when input in @grid_table_inputs,
@@ -395,6 +401,7 @@ defmodule MDExPure.ScalingTest do
   defp input(:math_code_openers, n), do: String.duplicate("$`a $``b ", n) <> "\n"
   defp input(:math_code_spans_without_closing_dollar, n), do: String.duplicate("$`a` ", n) <> "\n"
   defp input(:math_blocks, n), do: String.duplicate("$$\na\n$$\n", n)
+  defp input(:math_latex_blocks, n), do: String.duplicate("\\[\na\n\\]\n", n)
   defp input(:math_block_lines, n), do: "$$\n" <> String.duplicate("a\n\n", n)
   defp input(:math_block_fences_in_items, n), do: String.duplicate("- $$\n  a\n", n)
   defp input(:grid_table_rows, n), do: "+---+---+\n" <> String.duplicate("| a | b |\n+---+---+\n", n)
@@ -428,6 +435,12 @@ defmodule MDExPure.ScalingTest do
   end
 
   defp input(:grid_table_plus_lines_in_a_cell, n), do: "+---+\n" <> String.duplicate("+ a |\n", n) <> "+---+\n"
+
+  defp input(:grid_table_zero_width_border, n),
+    do:
+      "+---+\n|[r]|\n" <>
+        String.duplicate("+---+\n| a |\n", n) <> "+" <> String.duplicate("\u200B", n) <> "---+\n\n[r]: /" <> String.duplicate("u", n) <> "\n"
+
   defp input(:grid_tables, n), do: String.duplicate("+---+\n| a |\n+---+\n\n", n)
 
   defp input(:grid_tables_nested, n) do
@@ -521,6 +534,7 @@ defmodule MDExPure.ScalingTest do
   defp input(:wikilinks_in_table_cells, n), do: "| a |\n|---|\n" <> String.duplicate("| [[a\\|b]] | ![[c]] |\n", n)
   defp input(:heex_open_braces, n), do: String.duplicate("{", n) <> "\n"
   defp input(:heex_unclosed_expressions, n), do: String.duplicate("a {b \"c ", n) <> "\n"
+  defp input(:heex_unclosed_expressions_in_strings, n), do: "a {\"" <> String.duplicate("{\\\"", n) <> "\"" <> String.duplicate("b", n) <> "\n"
   defp input(:heex_unclosed_directives, n), do: String.duplicate("a <% b ", n) <> "\n"
   defp input(:heex_unclosed_comments, n), do: "a " <> String.duplicate("<%!-- -", n) <> "\n"
   defp input(:heex_tag_openers, n), do: String.duplicate("a <.b c ", n) <> "\n"
