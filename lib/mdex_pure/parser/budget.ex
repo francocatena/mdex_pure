@@ -32,17 +32,23 @@ defmodule MDExPure.Parser.Budget do
         if parse_memory > 0,
           do: Process.flag(:max_heap_size, %{size: heap_words(parse_memory), kill: true, error_logger: false, include_shared_binaries: true})
 
-        timer = if parse_time > 0, do: :timer.exit_after(min(parse_time, @max_milliseconds), :parse_time)
-        document = Blocks.parse(markdown, options)
-        with {:ok, timer} <- timer, do: :timer.cancel(timer)
-        exit({:shutdown, {:parsed, document}})
+        exit({:shutdown, {:parsed, Blocks.parse(markdown, options)}})
       end)
 
-    receive do
-      {:DOWN, ^ref, :process, ^pid, {:shutdown, {:parsed, document}}} -> {:ok, document}
-      {:DOWN, ^ref, :process, ^pid, :killed} when parse_memory > 0 -> {:error, %MDEx.ParseMemoryExceededError{parse_memory: parse_memory}}
-      {:DOWN, ^ref, :process, ^pid, :parse_time} when parse_time > 0 -> {:error, %MDEx.ParseTimeExceededError{parse_time: parse_time}}
-      {:DOWN, ^ref, :process, ^pid, reason} -> exit(reason)
+    timer = if parse_time > 0, do: :timer.exit_after(min(parse_time, @max_milliseconds), pid, :parse_time)
+
+    reason =
+      receive do
+        {:DOWN, ^ref, :process, ^pid, reason} -> reason
+      end
+
+    with {:ok, timer} <- timer, do: :timer.cancel(timer)
+
+    case reason do
+      {:shutdown, {:parsed, document}} -> {:ok, document}
+      :killed when parse_memory > 0 -> {:error, %MDEx.ParseMemoryExceededError{parse_memory: parse_memory}}
+      :parse_time when parse_time > 0 -> {:error, %MDEx.ParseTimeExceededError{parse_time: parse_time}}
+      reason -> exit(reason)
     end
   end
 
