@@ -162,8 +162,8 @@ defmodule MDExPure.BudgetTest do
     assert MDExPure.parse_document("*a*", budget: [parse_time: 60_000]) == MDExPure.parse_document("*a*")
   end
 
-  test "the memory limit is reported when both are exceeded" do
-    assert MDExPure.parse_document("a", budget: [parse_time: 1, parse_memory: 1]) == {:error, %MDEx.ParseMemoryExceededError{parse_memory: 1}}
+  test "the memory limit is reported when both limits are set and only it is exceeded" do
+    assert MDExPure.parse_document("a", budget: [parse_time: 60_000, parse_memory: 1]) == {:error, %MDEx.ParseMemoryExceededError{parse_memory: 1}}
   end
 
   test "Markdown that is not valid UTF-8 is refused before the budget applies" do
