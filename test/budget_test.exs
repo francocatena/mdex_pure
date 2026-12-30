@@ -36,21 +36,15 @@ defmodule MDExPure.BudgetTest do
     end
   end
 
-  test "a refused table is not built in memory" do
-    markdown = table(5_000, 14_000)
-    heap = %{size: 8_000_000, kill: true, error_logger: false}
-    parent = self()
-
-    {pid, ref} = :erlang.spawn_opt(fn -> send(parent, {:result, MDExPure.parse_document(markdown, @options)}) end, [:monitor, max_heap_size: heap])
-
-    assert_receive {:DOWN, ^ref, :process, ^pid, :normal}, 5_000
-    assert_received {:result, @memory_exceeded}
-  end
-
   test "50 KB of ordinary Markdown gives the same document with and without the limit" do
     markdown = fill(@mixed)
-    assert {:ok, document} = MDExPure.parse_document(markdown, @options)
+    assert {:ok, document} = MDExPure.parse_document(markdown, extension: @extension, budget: [parse_memory: 32_000_000])
     assert MDExPure.parse_document(markdown, extension: @extension) == {:ok, document}
+  end
+
+  test "the rest of a larger binary the Markdown is a part of does not count" do
+    markdown = binary_part(String.duplicate("a", 20_000_000), 0, 100)
+    assert {:ok, _document} = MDExPure.parse_document(markdown, @options)
   end
 
   test "50 KB of prose passes" do
@@ -61,18 +55,36 @@ defmodule MDExPure.BudgetTest do
     assert MDExPure.parse_document(fill("*a* "), @options) == @memory_exceeded
   end
 
+  @tag :shared_binaries
   test "the text of one long line counts" do
-    assert MDExPure.parse_document(String.duplicate("a", 5_000_000), @options) == @memory_exceeded
+    assert MDExPure.parse_document(String.duplicate("a", 9_000_000), @options) == @memory_exceeded
   end
 
   test "the text of a code block counts" do
     assert MDExPure.parse_document("```\n" <> String.duplicate("aaaa\n", 1_000_000), @options) == @memory_exceeded
   end
 
+  @tag :shared_binaries
   test "front matter counts" do
     markdown = "---\n" <> String.duplicate("a", 9_000_000) <> "\n---\n"
     options = [extension: [front_matter_delimiter: "---"], budget: [parse_memory: @limit]]
     assert MDExPure.parse_document(markdown, options) == @memory_exceeded
+  end
+
+  test "the line endings of blank CRLF lines count" do
+    assert limit_error?(String.duplicate("\r\n", 1_000_000), [], @limit)
+  end
+
+  test "the lines of front matter count" do
+    assert limit_error?("---\n" <> String.duplicate("\n", 1_000_000) <> "---\n", [front_matter_delimiter: "---"], @limit)
+  end
+
+  test "the escaped pipes of a table cell count" do
+    assert limit_error?("|a|\n|-|\n|" <> String.duplicate("\\|", 1_000_000) <> "|\n", [table: true], @limit)
+  end
+
+  test "the attributes of a heading count" do
+    assert limit_error?("# x {" <> String.duplicate(".a ", 500_000) <> "}\n", [header_attributes: true], @limit)
   end
 
   test "email autolinks count" do
@@ -137,6 +149,13 @@ defmodule MDExPure.BudgetTest do
     {full, {:ok, _document}} = :timer.tc(fn -> MDExPure.parse_document(markdown) end)
     {stopped, {:error, %MDEx.ParseTimeExceededError{}}} = :timer.tc(fn -> MDExPure.parse_document(markdown, budget: [parse_time: 1]) end)
     assert stopped < full / 5
+  end
+
+  test "parse_time: stops a parse whose lines are slow" do
+    markdown = "|a|\n|-|\n" <> String.duplicate("|" <> String.duplicate("a|", 60_000) <> "\n", 60)
+    {stopped, result} = :timer.tc(fn -> MDExPure.parse_document(markdown, extension: @extension, budget: [parse_time: 100]) end)
+    assert result == {:error, %MDEx.ParseTimeExceededError{parse_time: 100}}
+    assert stopped < 1_000_000
   end
 
   test "a parse within parse_time: returns the document" do

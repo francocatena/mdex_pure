@@ -3572,10 +3572,7 @@ defmodule MDExPure.CommonMark do
   @type node_value :: %{required(atom()) => term()}
 
   @spec parsed_values(binary(), MDEx.Options.t()) :: node_value()
-  defp parsed_values(text, options) do
-    {:ok, document} = Blocks.parse(text, %{options | budget: %{}})
-    node_value(document)
-  end
+  defp parsed_values(text, options), do: text |> Blocks.parse(options) |> node_value()
 
   @spec node_value(MDExPure.ast_node()) :: node_value()
   defp node_value(%{nodes: nodes} = node), do: %{Map.delete(node, :sourcepos) | nodes: Enum.map(nodes, &node_value/1)}

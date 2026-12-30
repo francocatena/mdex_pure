@@ -1,83 +1,54 @@
 defmodule MDExPure.Parser.Budget do
   @moduledoc false
 
-  @clock_interval 256
+  alias MDExPure.Parser.Blocks
 
-  @enforce_keys [:parse_memory, :parse_time, :deadline]
-  defstruct [:parse_memory, :parse_time, :deadline, held: 0, steps_left: 0]
-
-  @typedoc """
-  The limits of `budget:` and what the parse has used of them.
-
-  `held` is the estimated size in bytes of the document built so far, and
-  `steps_left` the steps until the clock is read again.
-  """
-  @type t :: %__MODULE__{
-          parse_memory: pos_integer() | nil,
-          parse_time: pos_integer() | nil,
-          deadline: integer() | nil,
-          held: non_neg_integer(),
-          steps_left: non_neg_integer()
-        }
+  @max_heap_words 2 ** 58
+  @max_milliseconds 2 ** 32 - 1
 
   @type error :: MDEx.ParseMemoryExceededError.t() | MDEx.ParseTimeExceededError.t()
 
   @doc """
-  Runs `parse` with the budget of `options`, which is `nil` without a limit.
+  Parses `markdown` within the limits of `budget:`.
 
-  `parse` returns the document and the budget it charged. A `charge/3` over a
-  limit stops it, and `run/2` then returns the error.
+  With a limit, the parse runs in a process of its own, which the BEAM kills when
+  its heap and the binaries it refers to grow over `parse_memory:`, and which
+  exits after `parse_time:`, also when the caller is gone. It parses a copy of
+  `markdown`, so that a larger binary `markdown` is a part of does not count.
   """
-  @spec run(MDEx.Options.t(), (t() | nil -> {MDExPure.Document.t(), t() | nil})) :: {:ok, MDExPure.Document.t()} | {:error, error()}
-  def run(options, parse) do
-    {document, budget} = options |> new() |> parse.()
-    check_clock(budget)
-    {:ok, document}
-  catch
-    {__MODULE__, error} -> {:error, error}
-  end
-
-  @doc """
-  Adds `bytes` to what the parse holds, and `steps` to the work it has done.
-  """
-  @spec charge(t(), non_neg_integer(), non_neg_integer()) :: t()
-  def charge(%__MODULE__{parse_memory: parse_memory, held: held, steps_left: steps_left} = budget, bytes, steps) do
-    held = held + bytes
-
-    if parse_memory != nil and held > parse_memory do
-      throw({__MODULE__, %MDEx.ParseMemoryExceededError{parse_memory: parse_memory}})
-    end
-
-    if steps >= steps_left do
-      check_clock(budget)
-      %{budget | held: held, steps_left: @clock_interval}
-    else
-      %{budget | held: held, steps_left: steps_left - steps}
+  @spec parse(MDExPure.markdown(), MDEx.Options.t()) :: {:ok, MDExPure.Document.t()} | {:error, error()}
+  def parse(markdown, %MDEx.Options{budget: budget} = options) do
+    case {budget[:parse_memory] || 0, budget[:parse_time] || 0} do
+      {0, 0} -> {:ok, Blocks.parse(markdown, options)}
+      {parse_memory, parse_time} -> parse(:binary.copy(markdown), options, parse_memory, parse_time)
     end
   end
 
-  @spec new(MDEx.Options.t()) :: t() | nil
-  defp new(%MDEx.Options{budget: budget}) do
-    limits = Map.new(budget)
+  @spec parse(MDExPure.markdown(), MDEx.Options.t(), non_neg_integer(), non_neg_integer()) ::
+          {:ok, MDExPure.Document.t()} | {:error, error()}
+  defp parse(markdown, options, parse_memory, parse_time) do
+    {pid, ref} =
+      spawn_monitor(fn ->
+        if parse_memory > 0,
+          do: Process.flag(:max_heap_size, %{size: heap_words(parse_memory), kill: true, error_logger: false, include_shared_binaries: true})
 
-    case {limit(limits[:parse_memory]), limit(limits[:parse_time])} do
-      {nil, nil} ->
-        nil
+        timer = if parse_time > 0, do: :timer.exit_after(min(parse_time, @max_milliseconds), :parse_time)
+        document = Blocks.parse(markdown, options)
+        with {:ok, timer} <- timer, do: :timer.cancel(timer)
+        exit({:shutdown, {:parsed, document}})
+      end)
 
-      {parse_memory, parse_time} ->
-        deadline = if parse_time, do: System.monotonic_time() + System.convert_time_unit(parse_time, :millisecond, :native)
-        %__MODULE__{parse_memory: parse_memory, parse_time: parse_time, deadline: deadline}
+    receive do
+      {:DOWN, ^ref, :process, ^pid, {:shutdown, {:parsed, document}}} -> {:ok, document}
+      {:DOWN, ^ref, :process, ^pid, :killed} when parse_memory > 0 -> {:error, %MDEx.ParseMemoryExceededError{parse_memory: parse_memory}}
+      {:DOWN, ^ref, :process, ^pid, :parse_time} when parse_time > 0 -> {:error, %MDEx.ParseTimeExceededError{parse_time: parse_time}}
+      {:DOWN, ^ref, :process, ^pid, reason} -> exit(reason)
     end
   end
 
-  @spec limit(non_neg_integer() | nil) :: pos_integer() | nil
-  defp limit(0), do: nil
-  defp limit(limit), do: limit
-
-  @spec check_clock(t() | nil) :: :ok
-  defp check_clock(%__MODULE__{deadline: deadline, parse_time: parse_time}) when deadline != nil do
-    if System.monotonic_time() >= deadline, do: throw({__MODULE__, %MDEx.ParseTimeExceededError{parse_time: parse_time}}), else: :ok
+  @spec heap_words(pos_integer()) :: pos_integer()
+  defp heap_words(bytes) do
+    {:min_heap_size, min_heap_words} = :erlang.system_info(:min_heap_size)
+    bytes |> div(:erlang.system_info(:wordsize)) |> max(min_heap_words) |> min(@max_heap_words)
   end
-
-  defp check_clock(_budget), do: :ok
 end

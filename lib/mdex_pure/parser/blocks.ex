@@ -5,7 +5,6 @@ defmodule MDExPure.Parser.Blocks do
 
   alias MDExPure.Entity
   alias MDExPure.Parser.Attributes
-  alias MDExPure.Parser.Budget
   alias MDExPure.Parser.Callouts
   alias MDExPure.Parser.Comments
   alias MDExPure.Parser.Footnotes
@@ -22,9 +21,6 @@ defmodule MDExPure.Parser.Blocks do
   @max_nesting_depth 100
   @max_ref_size_floor 100_000
   @max_autocompleted_cells_floor 500_000
-  @block_bytes 224
-  @list_block_bytes 376
-  @line_bytes 64
   @max_grid_table_depth 5
   @max_list_start_digits 9
 
@@ -733,33 +729,20 @@ defmodule MDExPure.Parser.Blocks do
          }
 
   @doc """
-  Parses Markdown into an `MDExPure.Document`, within the limits of `budget:`.
+  Parses Markdown into an `MDExPure.Document`.
   """
-  @spec parse(MDExPure.markdown(), MDEx.Options.t()) :: {:ok, MDExPure.Document.t()} | {:error, Budget.error()}
-  def parse(md, options), do: Budget.run(options, &parse(md, options, &1))
-
-  @spec parse(MDExPure.markdown(), MDEx.Options.t(), Budget.t() | nil) :: {MDExPure.Document.t(), Budget.t() | nil}
-  defp parse(md, options, budget) do
+  @spec parse(MDExPure.markdown(), MDEx.Options.t()) :: MDExPure.Document.t()
+  def parse(md, options) do
     {front_matter, start} = split_off_front_matter(md, options.extension[:front_matter_delimiter]) || {nil, 0}
     size = byte_size(md) - start
 
-    refmap = Inlines.new_refmap(max(size, @max_ref_size_floor), budget)
+    refmap = Inlines.new_refmap(max(size, @max_ref_size_floor))
     parser = new_parser(options, block(:document, {1, 1}, {1, 1}), refmap, max(size, @max_autocompleted_cells_floor))
-    parser = charge(parser, @block_bytes, 1)
 
     parser = if front_matter, do: handle_front_matter(parser, front_matter), else: parser
-    {document, budget} = parser |> feed(md, start, byte_size(md)) |> finalize_document()
-    document = if option(parser, :parse, :sourcepos_chars), do: convert_sourcepos_columns_to_chars(document, md), else: document
-    {document, budget}
+    document = parser |> feed(md, start, byte_size(md)) |> finalize_document()
+    if option(parser, :parse, :sourcepos_chars), do: convert_sourcepos_columns_to_chars(document, md), else: document
   end
-
-  @spec charge(parser(), non_neg_integer(), non_neg_integer()) :: parser()
-  defp charge(%{refmap: %{budget: nil}} = p, _bytes, _steps), do: p
-  defp charge(%{refmap: refmap} = p, bytes, steps), do: %{p | refmap: Inlines.charge(refmap, bytes, steps)}
-
-  @spec block_bytes(block_type()) :: pos_integer()
-  defp block_bytes(type) when type in [:list, :item], do: @list_block_bytes
-  defp block_bytes(_type), do: @block_bytes
 
   @spec new_parser(MDEx.Options.t(), root_block(), Inlines.refmap(), pos_integer()) :: parser()
   defp new_parser(options, root, refmap, max_autocompleted_cells) do
@@ -870,8 +853,7 @@ defmodule MDExPure.Parser.Blocks do
   end
 
   @spec handle_front_matter(parser(), binary()) :: parser()
-  defp handle_front_matter(p, front_matter) do
-    %{stack: [document]} = p = charge(p, @block_bytes + byte_size(front_matter), 1)
+  defp handle_front_matter(%{stack: [document]} = p, front_matter) do
     lines = lines_with_endings(front_matter)
     lines = if newlines_of(List.last(lines)) == byte_size(List.last(lines)), do: Enum.drop(lines, -1), else: lines
     closer = List.last(lines)
@@ -967,8 +949,7 @@ defmodule MDExPure.Parser.Blocks do
   @spec check_open_blocks(parser()) :: matched()
   defp check_open_blocks(p) do
     [_document | blocks] = Enum.reverse(p.stack)
-    depth = length(blocks)
-    p |> charge(0, depth + 1) |> check_open_blocks_inner(blocks, depth)
+    check_open_blocks_inner(p, blocks, length(blocks))
   end
 
   @spec check_open_blocks_inner(parser(), [block()], non_neg_integer()) :: matched()
@@ -1403,7 +1384,7 @@ defmodule MDExPure.Parser.Blocks do
   @spec open_description_term(parser(), paragraph_block(), pos_integer(), boolean()) :: parser()
   defp open_description_term(p, paragraph, padding, tight) do
     column = p.first_nonspace + 1
-    {paragraph, p} = p |> charge(@block_bytes, 1) |> open_description_list(paragraph, column)
+    {paragraph, p} = open_description_list(p, paragraph, column)
     %{stack: [item | below]} = p = add_child(p, :description_item, column, %{marker_offset: p.indent, padding: padding, tight: tight})
     term = block(:description_term, paragraph.start, paragraph.end, %{children: [paragraph]})
     add_child(%{p | stack: [%{item | start: paragraph.start, children: [term]} | below]}, :description_details, column)
@@ -1696,9 +1677,7 @@ defmodule MDExPure.Parser.Blocks do
   defp handle_grid_table(_p, _container, _indented, _maybe_lazy), do: nil
 
   @spec add_grid_table_line(parser()) :: parser()
-  defp add_grid_table_line(p) do
-    %{stack: [table | below]} = p = charge(p, @block_bytes + byte_size(p.line), 1)
-
+  defp add_grid_table_line(%{stack: [table | below]} = p) do
     line = %{
       text: binary_part(p.line, p.offset, p.curline_end_col - p.offset),
       eol: rest(p.line, p.curline_end_col),
@@ -1761,7 +1740,6 @@ defmodule MDExPure.Parser.Blocks do
 
   @spec grid_table_row(parser(), Layout.row(), tuple_of(grid_table_line())) :: {grid_table_row_block(), parser()}
   defp grid_table_row(p, %{top: top, bottom: bottom} = row, lines) do
-    p = charge(p, @block_bytes, 1)
     {start, stop} = if bottom > top + 1, do: {elem(lines, top + 1), elem(lines, bottom - 1)}, else: {nil, nil}
     {cells, p} = Enum.map_reduce(row.cells, p, &grid_table_cell(&2, &1, top, lines))
     data = %{section: row.section, children: Enum.reverse(cells)}
@@ -1775,7 +1753,6 @@ defmodule MDExPure.Parser.Blocks do
 
   @spec grid_table_cell(parser(), Layout.cell(), non_neg_integer(), tuple_of(grid_table_line())) :: {grid_table_cell_block(), parser()}
   defp grid_table_cell(p, cell, top, lines) do
-    p = charge(p, @block_bytes, 1)
     content = for {range, i} <- Enum.with_index(cell.content, top + 1), do: {range, elem(lines, i)}
     fragments = for {range, line} <- content, do: cell_fragment(line, range, cell.left)
     data = Map.take(cell, [:column, :colspan, :rowspan])
@@ -2011,15 +1988,14 @@ defmodule MDExPure.Parser.Blocks do
 
         header_end = {start_line, start_column + byte_size(content) - newlines_of(content) - 1 - row_start}
         header = block(:table_row, start, header_end, %{header: true, children: cells})
-        columns = length(header_cells)
-        p = p |> charge((columns + 2) * @block_bytes, columns) |> advance_offset(p.curline_end_col - p.offset, false)
+        p = advance_offset(p, p.curline_end_col - p.offset, false)
 
         table =
           block(:table, start, {p.line_number, p.curline_end_col}, %{
             alignments: Enum.map(delimiter_cells, &Table.alignment/1),
-            num_columns: columns,
+            num_columns: length(header_cells),
             num_rows: 1,
-            num_nonempty_cells: columns,
+            num_nonempty_cells: length(header_cells),
             children: [header]
           })
 
@@ -2065,7 +2041,6 @@ defmodule MDExPure.Parser.Blocks do
       line = p.line_number
       start_column = p.first_nonspace + 1
       columns = length(table.alignments)
-      p = charge(p, columns * @block_bytes + p.curline_len, columns)
 
       {cells, parsed_cells, last_column} =
         this_row.cells
@@ -2155,7 +2130,7 @@ defmodule MDExPure.Parser.Blocks do
 
   @spec add_child(parser(), block_type(), pos_integer(), block_data()) :: parser()
   defp add_child(p, type, start_column, data \\ %{}) do
-    p = p |> charge(block_bytes(type), 1) |> close_unmatched_blocks() |> make_room(type)
+    p = p |> close_unmatched_blocks() |> make_room(type)
     %{p | stack: [block(type, {p.line_number, start_column}, {p.line_number, p.curline_end_col}, data) | p.stack]}
   end
 
@@ -2264,7 +2239,7 @@ defmodule MDExPure.Parser.Blocks do
         p |> advance_offset(p.first_nonspace - p.offset, false) |> add_line(p.line)
 
       lazy and lazy_callout and hd(p.stack).type == :callout ->
-        p = p |> charge(@block_bytes, 1) |> advance_offset(p.first_nonspace - p.offset, false)
+        p = advance_offset(p, p.first_nonspace - p.offset, false)
         paragraph = block(:paragraph, {p.line_number, p.first_nonspace + 1}, {p.line_number, p.curline_end_col})
         add_line(%{p | stack: [paragraph | p.stack]}, p.line)
 
@@ -2337,9 +2312,7 @@ defmodule MDExPure.Parser.Blocks do
   end
 
   @spec add_line(parser(), line()) :: parser()
-  defp add_line(p, line) do
-    %{stack: [block | below]} = p = charge(p, max(byte_size(line) - p.offset, 0) + @line_bytes, 1)
-
+  defp add_line(%{stack: [block | below]} = p, line) do
     block =
       if not p.blank and block.type in [:code_block, :html_block, :heex_block, :math_block, :multiline_comment],
         do: %{block | end: {p.line_number, p.curline_end_col}},
@@ -2401,7 +2374,7 @@ defmodule MDExPure.Parser.Blocks do
       else: {line, false}
   end
 
-  @spec finalize_document(parser()) :: {MDExPure.Document.t(), Budget.t() | nil}
+  @spec finalize_document(parser()) :: MDExPure.Document.t()
   defp finalize_document(p) do
     p = finalize_blocks(p)
     [document] = p.stack
@@ -2430,7 +2403,7 @@ defmodule MDExPure.Parser.Blocks do
         do: node |> Footnotes.append_inline(refmap.footnote_defs, footnotes) |> Footnotes.process(option(p, :parse, :leave_footnote_definitions)),
         else: node
 
-    {place_cell_line_ends(node, p.cell_line_ends), refmap.budget}
+    place_cell_line_ends(node, p.cell_line_ends)
   end
 
   @spec convert_sourcepos_columns_to_chars(MDExPure.Document.t(), binary()) :: MDExPure.Document.t()
@@ -2655,8 +2628,7 @@ defmodule MDExPure.Parser.Blocks do
 
       paragraph = %{paragraph | content: [content], offsets: Enum.reverse(offsets), start: {start_line + consumed_lines, column + 1}}
       paragraph = if defs == [], do: paragraph, else: Map.update(paragraph, :link_ref_defs, defs, &(defs ++ &1))
-      p = charge(%{p | refmap: refmap}, length(defs) * @block_bytes, length(defs))
-      {not blank_to_line_end?(content), paragraph, p}
+      {not blank_to_line_end?(content), paragraph, %{p | refmap: refmap}}
     end
   end
 
@@ -3047,7 +3019,7 @@ defmodule MDExPure.Parser.Blocks do
       task: task
     }
 
-    Inlines.parse_inlines(content(block), Inlines.charge(refmap, 0, 1), position, context.inline_options)
+    Inlines.parse_inlines(content(block), refmap, position, context.inline_options)
   end
 
   @spec restore([Inlines.inline() | Inlines.restored()], paragraph_block() | table_cell_block()) :: [Inlines.inline()]

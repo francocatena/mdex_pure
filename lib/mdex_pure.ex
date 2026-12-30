@@ -12,7 +12,7 @@ defmodule MDExPure do
   alias MDExPure.Html
   alias MDExPure.Lumis
   alias MDExPure.Makeup
-  alias MDExPure.Parser.Blocks
+  alias MDExPure.Parser.Budget
   alias MDExPure.Sanitizer
   alias MDExPure.Xml
 
@@ -138,7 +138,7 @@ defmodule MDExPure do
 
   def parse_document(markdown, options) when is_binary(markdown) do
     with {:ok, options} <- options(options, [], {:markdown, markdown}),
-         {:ok, document} <- Blocks.parse(markdown, options),
+         {:ok, document} <- Budget.parse(markdown, options),
          do: {:ok, MDExPure.Document.to_root(document)}
   end
 
@@ -191,7 +191,7 @@ defmodule MDExPure do
 
   def to_html(markdown, options) when is_binary(markdown) do
     with {:ok, options, highlighter} <- html_options(options, [:sanitize, :syntax_highlight], {:markdown, markdown}),
-         {:ok, document} <- Blocks.parse(markdown, options),
+         {:ok, document} <- Budget.parse(markdown, options),
          {:ok, html} <- Html.format_document(document, options, highlighter),
          do: {:ok, trim_line_ending(html)}
   end
@@ -232,7 +232,7 @@ defmodule MDExPure do
 
   def to_xml(markdown, options) when is_binary(markdown) do
     with {:ok, options} <- options(options, [], {:markdown, markdown}),
-         {:ok, document} <- Blocks.parse(markdown, options),
+         {:ok, document} <- Budget.parse(markdown, options),
          do: {:ok, document |> Xml.format_document(options, :markdown) |> trim_line_ending()}
   end
 
